@@ -1,0 +1,178 @@
+from fastapi import FastAPI, HTTPException, Depends
+from sqlalchemy import create_engine, Column, Integer, String, Text, ForeignKey
+from sqlalchemy.orm import declarative_base, sessionmaker, Session, relationship
+from pydantic import BaseModel
+from typing import Optional, List
+
+app = FastAPI()
+
+# ---------------- DATABASE ----------------
+DATABASE_URL = "sqlite:///./library.db"
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False}
+)
+
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine
+)
+
+Base = declarative_base()
+
+# ---------------- DEPENDENCY ----------------
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+# ---------------- MODELS ----------------
+class Category(Base):
+    __tablename__ = "categories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    color = Column(String, default="#6366f1")
+    icon = Column(String, default="📚")
+
+    books = relationship("Book", back_populates="category")
+
+
+class Book(Base):
+    __tablename__ = "books"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String, nullable=False)
+    author = Column(String, nullable=False)
+    genre = Column(String)
+    publication_year = Column(String)
+    isbn = Column(String)
+    publisher = Column(String)
+    pages = Column(String)
+    cover_image = Column(Text)
+    description = Column(Text)
+
+    availability_status = Column(String, default="Available")
+    checked_out_by = Column(String)
+    due_date = Column(String)
+
+    category_id = Column(Integer, ForeignKey("categories.id"))
+    category = relationship("Category", back_populates="books")
+
+
+# Create tables
+Base.metadata.create_all(bind=engine)
+
+# ---------------- SCHEMAS ----------------
+class BookSchema(BaseModel):
+    title: str
+    author: str
+    genre: Optional[str] = None
+    publication_year: Optional[str] = None
+    isbn: Optional[str] = None
+    publisher: Optional[str] = None
+    pages: Optional[str] = None
+    cover_image: Optional[str] = None
+    description: Optional[str] = None
+    availability_status: Optional[str] = "Available"
+    checked_out_by: Optional[str] = None
+    due_date: Optional[str] = None
+    category_id: Optional[int] = None
+
+    class Config:
+        from_attributes = True
+
+
+class CategorySchema(BaseModel):
+    name: str
+    color: Optional[str] = "#6366f1"
+    icon: Optional[str] = "📚"
+
+    class Config:
+        from_attributes = True
+
+
+# ---------------- BOOK ROUTES ----------------
+@app.post("/books/", response_model=BookSchema)
+def create_book(book: BookSchema, db: Session = Depends(get_db)):
+    new_book = Book(**book.model_dump())
+    db.add(new_book)
+    db.commit()
+    db.refresh(new_book)
+    return new_book
+
+
+@app.get("/books/", response_model=List[BookSchema])
+def get_books(db: Session = Depends(get_db)):
+    return db.query(Book).all()
+
+
+@app.get("/books/{book_id}", response_model=BookSchema)
+def get_book(book_id: int, db: Session = Depends(get_db)):
+    book = db.query(Book).filter(Book.id == book_id).first()
+
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    return book
+
+
+@app.put("/books/{book_id}", response_model=BookSchema)
+def update_book(book_id: int, updated: BookSchema, db: Session = Depends(get_db)):
+    book = db.query(Book).filter(Book.id == book_id).first()
+
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    update_data = updated.model_dump(exclude_unset=True)
+
+    for key, value in update_data.items():
+        setattr(book, key, value)
+
+    db.commit()
+    db.refresh(book)
+
+    return book
+
+
+@app.delete("/books/{book_id}")
+def delete_book(book_id: int, db: Session = Depends(get_db)):
+    book = db.query(Book).filter(Book.id == book_id).first()
+
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    db.delete(book)
+    db.commit()
+
+    return {"message": "Deleted successfully"}
+
+
+# ---------------- CATEGORY ROUTES ----------------
+@app.post("/categories/", response_model=CategorySchema)
+def create_category(category: CategorySchema, db: Session = Depends(get_db)):
+    new_cat = Category(**category.model_dump())
+    db.add(new_cat)
+    db.commit()
+    db.refresh(new_cat)
+
+    return new_cat
+
+
+@app.get("/categories/", response_model=List[CategorySchema])
+def get_categories(db: Session = Depends(get_db)):
+    return db.query(Category).all()
+
+
+@app.get("/categories/{cat_id}", response_model=CategorySchema)
+def get_category(cat_id: int, db: Session = Depends(get_db)):
+    cat = db.query(Category).filter(Category.id == cat_id).first()
+
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+
+    return cat
